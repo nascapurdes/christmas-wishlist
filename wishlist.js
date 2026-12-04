@@ -16,9 +16,9 @@ if (mode === 'adults' || mode === 'admin') {
   const fragment = new URLSearchParams(location.hash.slice(1));
   const hasInvite = fragment.has('invite');
   let invite = fragment.get('invite');
-  if (hasInvite) {
-    history.replaceState(null, '', location.pathname + location.search);
-  }
+  window.addEventListener('hashchange', () => {
+    if (new URLSearchParams(location.hash.slice(1)).has('invite')) location.reload();
+  });
   try {
     if (hasInvite) sessionStorage.removeItem(sessionKey);
     else invite = sessionStorage.getItem(sessionKey);
@@ -26,7 +26,8 @@ if (mode === 'adults' || mode === 'admin') {
     // Continue in memory when the browser blocks session storage.
   }
   const notice = document.querySelector('#notice');
-  const cards = [...document.querySelectorAll('article')];
+  const grid = document.querySelector('main');
+  const cards = [...grid.querySelectorAll('article[data-gift-id]')];
   let code = '';
   let owner = '';
   let records = [];
@@ -56,8 +57,17 @@ if (mode === 'adults' || mode === 'admin') {
 
   function render() {
     adminLabel.hidden = !code;
-    controls.forEach(({ card, button, cancel }, index) => {
-      const booking = records.find(item => item.gift === index);
+    catalogTools.hidden = !code;
+    const bookings = new Map(records.map(booking => [booking.gift, booking]));
+    let visibleCount = 0;
+    controls.forEach(({ card, gift, button, cancel, priceLabel }) => {
+      const booking = bookings.get(gift);
+      card.hidden = Boolean(code) && (
+        (filter.value === 'free' && Boolean(booking)) ||
+        (filter.value === 'mine' && !booking?.mine)
+      );
+      if (!card.hidden) visibleCount++;
+      priceLabel.hidden = !code;
       card.querySelector('.helper').hidden = !code;
       card.querySelector('.stamp').hidden = !code || !booking;
       card.querySelector('.owner').textContent = booking ? 'Помощник: ' + booking.person : '';
@@ -67,6 +77,10 @@ if (mode === 'adults' || mode === 'admin') {
       button.disabled = busy || Boolean(booking);
       button.textContent = booking ? 'Уже подготовлен' : 'Подготовить подарок';
     });
+    empty.hidden = visibleCount > 0;
+    if (!empty.hidden) empty.textContent = filter.value === 'mine'
+      ? 'У вас пока нет забронированных подарков.'
+      : 'Свободных подарков пока нет.';
   }
 
   async function refresh() {
@@ -169,7 +183,44 @@ if (mode === 'adults' || mode === 'admin') {
   adminLabel.style.cssText = 'text-align:center';
   if (adminMode) notice.before(adminLabel);
 
-  const controls = cards.map((card, gift) => {
+  const catalogTools = document.createElement('div');
+  catalogTools.id = 'wish-tools';
+  catalogTools.hidden = true;
+  catalogTools.innerHTML = `
+    <label>Подарки
+      <select id="wish-filter">
+        <option value="all">Все подарки</option>
+        <option value="free">Свободные</option>
+        <option value="mine">Мои подарки</option>
+      </select>
+    </label>
+    <label>Сортировка
+      <select id="wish-sort">
+        <option value="default">Исходный порядок</option>
+        <option value="asc">Сначала дешевле</option>
+        <option value="desc">Сначала дороже</option>
+      </select>
+    </label>`;
+  grid.before(catalogTools);
+  const filter = catalogTools.querySelector('#wish-filter');
+  const sort = catalogTools.querySelector('#wish-sort');
+  const empty = document.createElement('p');
+  empty.id = 'wish-empty';
+  empty.hidden = true;
+  empty.setAttribute('role', 'status');
+  grid.before(empty);
+  const rubles = new Intl.NumberFormat('ru-RU', {
+    style: 'currency', currency: 'RUB', minimumFractionDigits: 0
+  });
+
+  const controls = cards.map(card => {
+    const gift = Number(card.dataset.giftId);
+    const price = card.dataset.price ? Number(card.dataset.price) : null;
+    const priceLabel = document.createElement('span');
+    priceLabel.className = 'wish-price';
+    priceLabel.hidden = true;
+    priceLabel.textContent = price === null ? 'Цена не указана' : rubles.format(price);
+    card.querySelector('h2').after(priceLabel);
     const button = card.querySelector('button');
     const cancel = document.createElement('a');
     cancel.href = '#cancel-booking';
@@ -182,7 +233,22 @@ if (mode === 'adults' || mode === 'admin') {
       event.preventDefault();
       changeBooking(gift, true);
     });
-    return { card, button, cancel };
+    return { card, gift, price, priceLabel, button, cancel };
+  });
+
+  filter.addEventListener('change', render);
+  sort.addEventListener('change', () => {
+    const ordered = [...controls];
+    if (sort.value !== 'default') {
+      const direction = sort.value === 'asc' ? 1 : -1;
+      ordered.sort((a, b) => {
+        if (a.price === null || b.price === null) {
+          return Number(a.price === null) - Number(b.price === null);
+        }
+        return direction * (a.price - b.price);
+      });
+    }
+    grid.append(...ordered.map(item => item.card));
   });
 
   async function changeBooking(gift, cancel) {
