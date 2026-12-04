@@ -9,8 +9,19 @@ for (let i = 0; i < 24; i++) {
 
 if (new URLSearchParams(location.search).get('mode') === 'adults') {
   const cfg = window.WISH_CONFIG;
-  const form = document.querySelector('#access');
-  const input = form.elements.code;
+  const sessionKey = 'christmas-wishlist-invite-v1';
+  const fragment = new URLSearchParams(location.hash.slice(1));
+  const hasInvite = fragment.has('invite');
+  let invite = fragment.get('invite');
+  if (hasInvite) {
+    history.replaceState(null, '', location.pathname + location.search);
+  }
+  try {
+    if (hasInvite) sessionStorage.removeItem(sessionKey);
+    else invite = sessionStorage.getItem(sessionKey);
+  } catch {
+    // Continue in memory when the browser blocks session storage.
+  }
   const notice = document.querySelector('#notice');
   const cards = [...document.querySelectorAll('article')];
   let code = '';
@@ -28,12 +39,13 @@ if (new URLSearchParams(location.search).get('mode') === 'adults') {
     });
     if (!response.ok) {
       const error = await response.json().catch(() => ({}));
-      throw new Error({
-        invalid_code: 'Неверный семейный код.',
+      const message = {
+        invalid_code: 'Эта ссылка-приглашение недействительна.',
         already_reserved: 'Этот подарок уже забронировали.',
         not_owner: 'Отменить может только тот, кто забронировал подарок.',
         invalid_booking: 'Введите имя длиной от 1 до 60 символов.'
-      }[error.message] || 'Сервис бронирования временно недоступен.');
+      }[error.message] || 'Сервис бронирования временно недоступен.';
+      throw Object.assign(new Error(message), { reason: error.message });
     }
     return response.json();
   }
@@ -59,6 +71,15 @@ if (new URLSearchParams(location.search).get('mode') === 'adults') {
       records = await rpc('list');
       notice.textContent = '';
     } catch (error) {
+      if (error.reason === 'invalid_code') {
+        code = '';
+        records = [];
+        try {
+          sessionStorage.removeItem(sessionKey);
+        } catch {
+          // The in-memory session has already been cleared.
+        }
+      }
       notice.textContent = error.message;
     } finally {
       busy = false;
@@ -76,28 +97,39 @@ if (new URLSearchParams(location.search).get('mode') === 'adults') {
     return token;
   }
 
-  form.hidden = false;
-  form.addEventListener('submit', async event => {
-    event.preventDefault();
-    if (busy) return;
+  async function signIn() {
+    if (!invite) {
+      notice.textContent = 'Откройте секретную ссылку-приглашение для помощников.';
+      return;
+    }
     busy = true;
-    form.querySelector('button').disabled = true;
+    notice.textContent = 'Проверяем приглашение…';
     try {
       owner = browserOwner();
-      code = input.value.trim().toLowerCase();
+      code = invite;
       records = await rpc('list');
-      input.value = '';
-      form.hidden = true;
+      try {
+        sessionStorage.setItem(sessionKey, code);
+      } catch {
+        // This tab can continue with the in-memory token.
+      }
       notice.textContent = '';
     } catch (error) {
       code = '';
+      if (error.reason === 'invalid_code') {
+        try {
+          sessionStorage.removeItem(sessionKey);
+        } catch {
+          // The in-memory session has already been cleared.
+        }
+      }
       notice.textContent = error.message;
     } finally {
+      invite = '';
       busy = false;
-      form.querySelector('button').disabled = false;
       render();
     }
-  });
+  }
 
   const dialog = document.createElement('dialog');
   dialog.style.cssText = 'width:min(360px,calc(100% - 32px));border:0;border-radius:12px;padding:20px;background:#fff2db;color:#39241e';
@@ -153,6 +185,7 @@ if (new URLSearchParams(location.search).get('mode') === 'adults') {
     });
   });
 
+  signIn();
   setInterval(refresh, 4000);
   document.addEventListener('visibilitychange', () => {
     if (!document.hidden) refresh();
