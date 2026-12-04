@@ -53,7 +53,7 @@ if (new URLSearchParams(location.search).get('mode') === 'adults') {
   }
 
   async function refresh() {
-    if (!code || busy) return;
+    if (!code || busy || dialog.open) return;
     busy = true;
     try {
       records = await rpc('list');
@@ -99,17 +99,40 @@ if (new URLSearchParams(location.search).get('mode') === 'adults') {
     }
   });
 
+  const dialog = document.createElement('dialog');
+  dialog.style.cssText = 'width:min(360px,calc(100% - 32px));border:0;border-radius:12px;padding:20px;background:#fff2db;color:#39241e';
+  dialog.setAttribute('aria-labelledby', 'booking-prompt');
+  dialog.innerHTML = `
+    <form method="dialog">
+      <label id="booking-prompt" for="helper-name"></label>
+      <input id="helper-name" maxlength="60" style="width:100%;margin:12px 0;padding:10px;font-size:16px">
+      <button value="submit" style="margin-top:12px">Подтвердить</button>
+      <button value="dismiss" formnovalidate style="margin-top:8px;background:#785447">Назад</button>
+    </form>`;
+  document.body.append(dialog);
+  const nameInput = dialog.querySelector('input');
+
+  function confirmBooking(cancel) {
+    dialog.querySelector('label').textContent = cancel
+      ? 'Отменить своё бронирование?'
+      : 'Как зовут помощника Деда Мороза?';
+    nameInput.hidden = cancel;
+    nameInput.required = !cancel;
+    nameInput.value = '';
+    dialog.returnValue = '';
+    dialog.showModal();
+    return new Promise(resolve => dialog.addEventListener('close', () => {
+      resolve(dialog.returnValue === 'submit' ? nameInput.value.trim() : null);
+    }, { once: true }));
+  }
+
   cards.forEach((card, gift) => {
     card.querySelector('button').addEventListener('click', async () => {
       if (!code || busy) return;
       const booking = records.find(item => item.gift === gift);
-      if (booking && (!booking.mine || !confirm('Отменить своё бронирование?'))) return;
-      const person = booking ? '' : (prompt('Как зовут помощника Деда Мороза?') || '').trim();
-      if (!booking && !person) return;
-      if (person.length > 60) {
-        notice.textContent = 'Введите имя длиной от 1 до 60 символов.';
-        return;
-      }
+      if (booking && !booking.mine) return;
+      const person = await confirmBooking(Boolean(booking));
+      if (person === null || (!booking && !person)) return;
       busy = true;
       render();
       let message = '';
