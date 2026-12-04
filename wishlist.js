@@ -7,9 +7,12 @@ for (let i = 0; i < 24; i++) {
   document.body.append(flake);
 }
 
-if (new URLSearchParams(location.search).get('mode') === 'adults') {
+const mode = new URLSearchParams(location.search).get('mode');
+if (mode === 'adults' || mode === 'admin') {
+  const adminMode = mode === 'admin';
+  const listAction = adminMode ? 'admin_list' : 'list';
   const cfg = window.WISH_CONFIG;
-  const sessionKey = 'christmas-wishlist-invite-v1';
+  const sessionKey = adminMode ? 'christmas-wishlist-admin-v1' : 'christmas-wishlist-invite-v1';
   const fragment = new URLSearchParams(location.hash.slice(1));
   const hasInvite = fragment.has('invite');
   let invite = fragment.get('invite');
@@ -41,6 +44,7 @@ if (new URLSearchParams(location.search).get('mode') === 'adults') {
       const error = await response.json().catch(() => ({}));
       const message = {
         invalid_code: 'Эта ссылка-приглашение недействительна.',
+        booking_changed: 'Бронирование изменилось. Проверьте карточку и попробуйте снова.',
         already_reserved: 'Этот подарок уже забронировали.',
         not_owner: 'Отменить может только тот, кто забронировал подарок.',
         invalid_booking: 'Введите имя длиной от 1 до 60 символов.'
@@ -51,16 +55,17 @@ if (new URLSearchParams(location.search).get('mode') === 'adults') {
   }
 
   function render() {
-    cards.forEach((card, index) => {
+    adminLabel.hidden = !code;
+    controls.forEach(({ card, button, cancel }, index) => {
       const booking = records.find(item => item.gift === index);
       card.querySelector('.helper').hidden = !code;
       card.querySelector('.stamp').hidden = !code || !booking;
       card.querySelector('.owner').textContent = booking ? 'Помощник: ' + booking.person : '';
-      const button = card.querySelector('button');
-      button.disabled = busy || Boolean(booking && !booking.mine);
-      button.textContent = booking
-        ? (booking.mine ? 'Отменить бронирование' : 'Уже подготовлен')
-        : 'Подготовить подарок';
+      cancel.hidden = !code || !booking?.can_cancel;
+      cancel.setAttribute('aria-disabled', String(busy));
+      button.hidden = Boolean(booking?.can_cancel);
+      button.disabled = busy || Boolean(booking);
+      button.textContent = booking ? 'Уже подготовлен' : 'Подготовить подарок';
     });
   }
 
@@ -68,7 +73,7 @@ if (new URLSearchParams(location.search).get('mode') === 'adults') {
     if (!code || busy || dialog.open) return;
     busy = true;
     try {
-      records = await rpc('list');
+      records = await rpc(listAction);
       notice.textContent = '';
     } catch (error) {
       if (error.reason === 'invalid_code') {
@@ -107,7 +112,7 @@ if (new URLSearchParams(location.search).get('mode') === 'adults') {
     try {
       owner = browserOwner();
       code = invite;
-      records = await rpc('list');
+      records = await rpc(listAction);
       try {
         sessionStorage.setItem(sessionKey, code);
       } catch {
@@ -146,7 +151,7 @@ if (new URLSearchParams(location.search).get('mode') === 'adults') {
 
   function confirmBooking(cancel) {
     dialog.querySelector('label').textContent = cancel
-      ? 'Отменить своё бронирование?'
+      ? 'Отменить бронирование этого подарка?'
       : 'Как зовут помощника Деда Мороза?';
     nameInput.hidden = cancel;
     nameInput.required = !cancel;
@@ -158,32 +163,58 @@ if (new URLSearchParams(location.search).get('mode') === 'adults') {
     }, { once: true }));
   }
 
-  cards.forEach((card, gift) => {
-    card.querySelector('button').addEventListener('click', async () => {
-      if (!code || busy) return;
-      const booking = records.find(item => item.gift === gift);
-      if (booking && !booking.mine) return;
-      const person = await confirmBooking(Boolean(booking));
-      if (person === null || (!booking && !person)) return;
-      busy = true;
-      render();
-      let message = '';
-      try {
-        await rpc(booking ? 'cancel' : 'claim', { p_gift: gift, p_person: person });
-      } catch (error) {
-        message = error.message;
-      }
-      try {
-        records = await rpc('list');
-      } catch (error) {
-        message ||= error.message;
-      } finally {
-        busy = false;
-        notice.textContent = message;
-        render();
-      }
+  const adminLabel = document.createElement('p');
+  adminLabel.textContent = 'Режим администратора';
+  adminLabel.hidden = true;
+  adminLabel.style.cssText = 'text-align:center';
+  if (adminMode) notice.before(adminLabel);
+
+  const controls = cards.map((card, gift) => {
+    const button = card.querySelector('button');
+    const cancel = document.createElement('a');
+    cancel.href = '#cancel-booking';
+    cancel.textContent = 'Отменить бронирование';
+    cancel.style.cssText = 'display:inline-block;text-decoration:underline;padding:4px 0';
+    cancel.hidden = true;
+    card.querySelector('.owner').after(cancel);
+    button.addEventListener('click', () => changeBooking(gift, false));
+    cancel.addEventListener('click', event => {
+      event.preventDefault();
+      changeBooking(gift, true);
     });
+    return { card, button, cancel };
   });
+
+  async function changeBooking(gift, cancel) {
+    if (!code || busy || dialog.open) return;
+    const booking = records.find(item => item.gift === gift);
+    if (cancel ? !booking?.can_cancel : Boolean(booking)) return;
+    const person = await confirmBooking(cancel);
+    if (person === null || (!cancel && !person)) return;
+
+    busy = true;
+    render();
+    let message = '';
+    try {
+      if (cancel) {
+        await rpc('cancel', { p_gift: gift, p_person: booking.reservation_id });
+        records = records.filter(record => record.gift !== gift);
+      } else {
+        await rpc('claim', { p_gift: gift, p_person: person });
+      }
+    } catch (error) {
+      message = error.message;
+    }
+    try {
+      records = await rpc(listAction);
+    } catch (error) {
+      message ||= error.message;
+    } finally {
+      busy = false;
+      notice.textContent = message;
+      render();
+    }
+  }
 
   signIn();
   setInterval(refresh, 4000);
