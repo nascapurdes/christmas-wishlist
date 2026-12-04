@@ -16,6 +16,36 @@ article{min-width:0;overflow-wrap:anywhere}
 #wish-empty{text-align:center;padding:0 16px}
 .wish-price{font:600 16px system-ui}
 @media(max-width:700px){#wish-tools{padding:0 12px}}
+@media (max-width: 600px) {
+  body { isolation: isolate; }
+  main {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 16px;
+    padding: 16px;
+  }
+  #wish-tools { padding-inline: 16px; }
+  #wish-tools label, #wish-tools select { max-width: 100%; }
+  .photo { height: clamp(200px, 66vw, 320px); }
+  .photo img { display: block; object-fit: contain; }
+  .helper { min-width: 0; }
+  .helper button, .helper a { width: 100%; }
+  .stamp {
+    inset: auto 16px 28px auto;
+    width: min(74%, 208px);
+    padding: 7px 5px;
+    font-size: clamp(14px, 4vw, 17px);
+    line-height: 1.15;
+    animation: none;
+  }
+  .flake { z-index: -1; opacity: .28; pointer-events: none; }
+}
+@media (max-width: 600px) and (prefers-reduced-motion: no-preference) {
+  .stamp { animation: mobile-seal .3s ease-out; }
+  @keyframes mobile-seal {
+    from { transform: rotate(-12deg) scale(.88); opacity: 0; }
+  }
+}
+
 </style><div class="lights"></div><header>✦ &nbsp; 2026 &nbsp; ✦<h1>Что я хочу заказать<br>у Деда Мороза</h1><p>Мои новогодние желания ♡</p></header><form id="access" hidden>
 <label for="family-code">Семейный код</label>
 <input id="family-code" name="code" type="password" maxlength="64" required>
